@@ -40,7 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: rotation
     concurrency:
-      group: rotate-keys-${{ github.event_name == 'push' && 'check' || 'rotate' }}
+      group: ${{ github.event_name == 'push' && 'rotate-keys-check' || 'rotate-keys' }}
       cancel-in-progress: false
     permissions: { contents: write, id-token: write }
     steps:
