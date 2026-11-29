@@ -38,7 +38,9 @@ on:
 jobs:
   rotate:
     runs-on: ubuntu-latest
-    concurrency: { group: rotate-keys, cancel-in-progress: false }
+    concurrency:
+      group: rotate-keys-${{ github.event_name == 'push' && 'check' || 'rotate' }}
+      cancel-in-progress: false
     permissions: { contents: write, id-token: write }
     steps:
       - uses: caiopizzol/keypin-rotate@<full commit SHA> # v1.1.0
