@@ -10,7 +10,7 @@ inputs:
     description: Token of the 1Password service account that reads and writes the keys.
     required: true
   check-setup:
-    description: true to check the setup with `keypin rotate --check`, and change nothing.
+    description: true to check the setup with `keypin rotate --check`, and change nothing. A push always only checks.
     default: "false"
   keypin-version:
     description: Exact keypin version to install.
@@ -21,13 +21,14 @@ inputs:
 
 outputs:
   state-commit:
-    description: Commit on the state branch this run saved or left as it was. Empty when nothing was saved, and with check-setup.
+    description: Commit on the state branch this run saved or left as it was. Empty when nothing was saved, and on a setup check.
     value: ${{ steps.save.outputs.commit }}
 
 runs:
   using: composite
   steps:
     - name: Check inputs
+      id: inputs
       shell: bash
       run: '"$GITHUB_ACTION_PATH/scripts/check-inputs.sh"'
       env:
@@ -38,7 +39,7 @@ runs:
 
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        ref: ${{ github.event.repository.default_branch }}
+        ref: ${{ github.event_name == 'push' && github.sha || github.event.repository.default_branch }}
 
     - name: Get a GitHub token from keypin.dev
       id: token
@@ -65,7 +66,7 @@ runs:
         KEYPIN_VERSION: ${{ inputs.keypin-version }}
 
     - name: Revoke the old keys approved on keypin.dev
-      if: inputs.check-setup != 'true'
+      if: steps.inputs.outputs.check == 'false'
       shell: bash
       run: '"$GITHUB_ACTION_PATH/scripts/claim-revokes.sh"'
       env:
@@ -74,10 +75,11 @@ runs:
         OP_SERVICE_ACCOUNT_TOKEN: ${{ inputs.op-service-account-token }}
 
     - name: Rotate
+      id: rotate
       shell: bash
       run: '"$GITHUB_ACTION_PATH/scripts/rotate.sh"'
       env:
-        CHECK_SETUP: ${{ inputs.check-setup }}
+        CHECK_SETUP: ${{ steps.inputs.outputs.check }}
         KEYPIN_1PASSWORD: service-account
         OP_SERVICE_ACCOUNT_TOKEN: ${{ inputs.op-service-account-token }}
 
@@ -85,7 +87,7 @@ runs:
     # A setup check saves nothing.
     - name: Stage keypin state
       id: stage
-      if: always() && inputs.check-setup != 'true' && steps.restore.outcome == 'success'
+      if: always() && steps.inputs.outputs.check == 'false' && steps.restore.outcome == 'success'
       shell: bash
       run: '"$GITHUB_ACTION_PATH/scripts/stage-state.sh"'
       env:
@@ -110,8 +112,18 @@ runs:
         ARTIFACT: keypin-state-${{ github.run_id }}-${{ github.run_attempt }}
 
     - name: Tell keypin.dev which old keys wait
-      if: always() && inputs.check-setup != 'true' && steps.save.outcome == 'success'
+      if: always() && steps.inputs.outputs.check == 'false' && steps.save.outcome == 'success'
       shell: bash
       run: '"$GITHUB_ACTION_PATH/scripts/report.sh"'
       env:
         COMMIT: ${{ steps.save.outputs.commit }}
+
+    # Runs when the check failed or never ran, so keypin.dev hears about a broken setup.
+    - name: Tell keypin.dev the setup check's result
+      if: ${{ !cancelled() && steps.inputs.outputs.check == 'true' }}
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/scripts/report-setup.sh"'
+      env:
+        CHECK_OUTCOME: ${{ steps.rotate.outcome }}
+        VAULT: 1password
+        VAULT_CREDENTIAL_SET: ${{ inputs.op-service-account-token != '' }}

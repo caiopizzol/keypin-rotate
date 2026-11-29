@@ -34,7 +34,7 @@ setup() {
   mkdir -p "$STUB_DIR"
   unset STUB_ROTATION STUB_STATUS STUB_CLAIM STUB_REPORT STUB_OIDC_FAIL_FROM STUB_ON_ROTATE \
     STUB_ROTATE_EXIT STUB_REVOKE_EXIT STUB_TOKEN_RESPONSE ON_CHECKOUT \
-    STUB_CHECK_EXIT STUB_STATUS_ONLY
+    STUB_CHECK_EXIT STUB_STATUS_ONLY STUB_CHECK_OUTPUT STUB_SETUP_REPORT OP_TOKEN
 }
 
 # Pushes .keypin/ with the given rotation.json to the state branch, as an earlier run would.
@@ -90,20 +90,25 @@ step() {
 }
 
 # Mirrors action.yml: a failed step skips the next ones, except those that run always().
+# Usage: run_action [check-setup] [event]
 run_action() {
-  local check=${1:-false} ok=true restore=skipped staged="" save=skipped restored commit
+  local input=${1:-false} event=${2:-schedule} ok=true restore=skipped staged="" save=skipped
+  local rotate=skipped check restored commit
   export RUNNER_TEMP="$T/runner"
   rm -rf "$RUNNER_TEMP" "$T/workspace" "$T/oidc-count" "$STUB_DIR/oidc-count"
   mkdir -p "$RUNNER_TEMP"
   : > "$T/out"
   export PATH="$ROOT/tests/stubs:$PATH" SAVE_RETRY_DELAY=0
   export ACTIONS_ID_TOKEN_REQUEST_URL="https://oidc.test/token?run=1" ACTIONS_ID_TOKEN_REQUEST_TOKEN=request-token
-  local op=OP_SERVICE_ACCOUNT_TOKEN=op-stub state="STATE_BRANCH=$BRANCH"
+  local token=${OP_TOKEN-op-stub}
+  local op="OP_SERVICE_ACCOUNT_TOKEN=$token" state="STATE_BRANCH=$BRANCH"
 
   git clone --quiet "$T/origin.git" "$T/workspace" 2> /dev/null # actions/checkout, which runs second
   if [ -n "${ON_CHECKOUT:-}" ]; then (cd "$T/workspace" && bash -c "$ON_CHECKOUT"); fi
-  step inputs check-inputs.sh CHECK_SETUP="$check" KEYPIN_VERSION=0.46.1 "$state" "$op" || return 1
-  step token github-token.sh || ok=false
+  step inputs check-inputs.sh CHECK_SETUP="$input" GITHUB_EVENT_NAME="$event" KEYPIN_VERSION=0.46.1 \
+    "$state" "$op" || ok=false
+  check=$(output_of inputs check)
+  $ok && { step token github-token.sh || ok=false; }
   if $ok; then
     if step restore restore-state.sh "$state" REPORTED="$(output_of token reported)"; then
       restore=success
@@ -112,11 +117,17 @@ run_action() {
     fi
   fi
   restored=$(output_of restore commit)
-  if $ok && [ "$check" != true ]; then
+  if $ok && [ "$check" = false ]; then
     step claim claim-revokes.sh "$state" KEYPIN_1PASSWORD=service-account "$op" || ok=false
   fi
-  $ok && { step rotate rotate.sh CHECK_SETUP="$check" KEYPIN_1PASSWORD=service-account "$op" || ok=false; }
-  if [ "$check" != true ] && [ "$restore" = success ]; then
+  if $ok; then
+    if step rotate rotate.sh CHECK_SETUP="$check" KEYPIN_1PASSWORD=service-account "$op"; then
+      rotate=success
+    else
+      rotate=failure ok=false
+    fi
+  fi
+  if [ "$check" = false ] && [ "$restore" = success ]; then
     step stage stage-state.sh RESTORED="$restored" || ok=false
     staged=$(output_of stage staged)
   fi
@@ -130,8 +141,12 @@ run_action() {
   fi
   commit=$(output_of save commit)
   echo "$commit" > "$T/state-commit"
-  if [ "$check" != true ] && [ "$save" = success ]; then
+  if [ "$check" = false ] && [ "$save" = success ]; then
     step report report.sh COMMIT="$commit" || ok=false
+  fi
+  if [ "$check" = true ]; then
+    step setup report-setup.sh CHECK_OUTCOME="$rotate" VAULT=1password \
+      VAULT_CREDENTIAL_SET="$([ -n "$token" ] && echo true || echo false)" || ok=false
   fi
   $ok
 }
@@ -171,6 +186,7 @@ test_first_run_creates_the_state_branch() {
   has "$STUB_LOG" "curl oidc &audience=https://keypin.dev auth=request-token"
   has "$STUB_LOG" "curl keypin.dev rotation-report auth=oidc-jwt data={\"commit\":\"$commit\"}"
   has "$T/out" "::notice::The old OPENAI_API_KEY still works."
+  lacks "$STUB_LOG" "setup-check"
 }
 
 test_second_run_restores_and_pushes_nothing() {
@@ -312,12 +328,111 @@ test_check_setup_skips_claim_and_report() {
   seed_state "$T/rotation.json"
   local before
   before=$(remote_state)
-  run_action true || fail "the run failed"
+  run_action true workflow_dispatch || fail "the run failed"
   has "$STUB_LOG" "keypin rotate --check"
   lacks "$STUB_LOG" "rotate --due"
   lacks "$STUB_LOG" "revokes/claim"
   lacks "$STUB_LOG" "rotation-report"
   same "$(remote_state)" "$before"
+  has "$STUB_LOG" "$(setup_report passed null null)"
+}
+
+# The line the curl stub logs for a setup report. $2 and $3 are JSON: null or a quoted string.
+setup_report() {
+  echo "curl keypin.dev setup-check auth=oidc-jwt data={\"runner\":\"github-actions\",\"vault\":\"1password\",\"outcome\":\"$1\",\"reason\":$2,\"detail\":$3}"
+}
+
+test_a_push_only_checks_the_setup() {
+  waiting_rotation "$T/rotation.json"
+  seed_state "$T/rotation.json"
+  local before
+  before=$(remote_state)
+  export STUB_ROTATION="$T/rotation.json"
+  export STUB_CLAIM='{"revokes":[{"key":"OPENAI_API_KEY","environment":"production","newId":"key-new","oldId":"key-old","issuedAt":"2026-11-01T09:17:00Z"}]}'
+  run_action false push || fail "the run failed"
+  has "$STUB_LOG" "keypin rotate --check"
+  lacks "$STUB_LOG" "rotate --due"
+  lacks "$STUB_LOG" "approve-revoke"
+  lacks "$STUB_LOG" "revokes/claim"
+  lacks "$STUB_LOG" "upload-artifact"
+  lacks "$STUB_LOG" "rotation-report"
+  same "$(remote_state)" "$before"
+  same "$(cat "$T/state-commit")" ""
+  has "$STUB_LOG" "$(setup_report passed null null)"
+  has "$T/out" "Told keypin.dev the setup check passed."
+}
+
+# Each line: keypin's exit code, the reason and detail sent, and a line keypin 0.46.1 prints.
+test_a_failed_check_reports_its_reason() {
+  local code reason detail line
+  while IFS='|' read -r code reason detail line; do
+    export STUB_CHECK_EXIT=$code STUB_CHECK_OUTPUT=$line
+    : > "$STUB_LOG"
+    if run_action true; then fail "the check passed with: $line"; fi
+    has "$STUB_LOG" "$(setup_report failed "$reason" "$detail")"
+    lacks "$STUB_LOG" "$line"
+  done << 'CASES'
+1|"vault-sign-in"|null|keypin: 1Password account "my.1password.com": sign-in failed: Service Account Deleted The service account in OP_SERVICE_ACCOUNT_TOKEN no longer exists.
+1|"vault-sign-in"|null|keypin rotate: OP_SERVICE_ACCOUNT_TOKEN isn't a 1Password service account token (they start with ops_)
+1|"vault-access"|"Deploy"|keypin: 1Password account "my.1password.com": the vault "Deploy" isn't visible to this service account (it may not exist, or wasn't granted)
+1|"vault-access"|"Private"|keypin: 1Password account "my.1password.com": service accounts can't open the built-in vault "Private"; move the item to a vault you create
+1|"vault-access"|"Deploy"|keypin: op://Deploy/mailer resend key/credential (1Password account my.1password.com): no such item
+1|"issuer-access"|"Resend"|    Resend doesn't accept the admin key: it was deleted, or the item holds another value
+1|"issuer-access"|"Cloudflare"|    Cloudflare doesn't accept the admin token: it was deleted or expired, or the item holds another value
+1|"issuer-access"|null|FAILED RESEND_API_KEY (prod): couldn't check the issuer's admin key: the request timed out
+3|"other"|null|Approve what waits above, then run the check again. Nothing was created or written.
+1|"other"|null|Fix what failed above, then run the check again. Nothing was created or written.
+CASES
+}
+
+test_a_failed_check_reports_the_most_basic_problem() {
+  export STUB_CHECK_EXIT=1 STUB_CHECK_OUTPUT="    Resend doesn't accept the admin key: it was deleted, or the item holds another value
+keypin: 1Password account \"my.1password.com\": the vault \"Deploy\" isn't visible to this service account
+keypin: 1Password account \"my.1password.com\": sign-in failed: \"Unauthorized\""
+  if run_action true; then fail "the failed check passed"; fi
+  has "$STUB_LOG" "$(setup_report failed '"vault-sign-in"' null)"
+  export STUB_CHECK_OUTPUT="    Resend doesn't accept the admin key: it was deleted, or the item holds another value
+keypin: 1Password account \"my.1password.com\": the vault \"Deploy\" isn't visible to this service account"
+  if run_action true; then fail "the failed check passed"; fi
+  has "$STUB_LOG" "$(setup_report failed '"vault-access"' '"Deploy"')"
+}
+
+test_a_long_vault_name_is_cut_to_100_characters() {
+  local name
+  name=$(printf 'v%.0s' {1..120})
+  export STUB_CHECK_EXIT=1 STUB_CHECK_OUTPUT="keypin: 1Password account \"my.1password.com\": the vault \"$name\" isn't visible to this service account"
+  if run_action true; then fail "the failed check passed"; fi
+  has "$STUB_LOG" "$(setup_report failed '"vault-access"' "\"${name:0:100}\"")"
+}
+
+test_a_check_that_never_ran_is_reported_as_failed() {
+  export STUB_TOKEN_RESPONSE='{"error":"No token: keypin-app isn'"'"'t installed on acme/web."}'
+  if run_action false push; then fail "the run passed"; fi
+  lacks "$STUB_LOG" "keypin rotate"
+  has "$STUB_LOG" "$(setup_report failed '"other"' null)"
+}
+
+test_an_empty_token_is_reported_as_vault_sign_in() {
+  export OP_TOKEN=""
+  if run_action false push; then fail "the run passed"; fi
+  has "$T/out" "::error::op-service-account-token is empty."
+  lacks "$STUB_LOG" "keypin rotate"
+  has "$STUB_LOG" "$(setup_report failed '"vault-sign-in"' null)"
+}
+
+test_a_failed_setup_report_warns_and_the_job_follows_the_check() {
+  export STUB_SETUP_REPORT='{"error":"Not recorded: the workflow isn'"'"'t rotate-keys.yml."}'
+  run_action false push || fail "the run failed"
+  has "$T/out" "::warning::keypin.dev didn't record the setup check's result. Not recorded: the workflow isn't rotate-keys.yml."
+  export STUB_CHECK_EXIT=1
+  if run_action false push; then fail "the failed check passed"; fi
+  has "$T/out" "::warning::keypin.dev didn't record the setup check's result."
+  unset STUB_CHECK_EXIT STUB_SETUP_REPORT
+  export STUB_OIDC_FAIL_FROM=2
+  : > "$STUB_LOG"
+  run_action false push || fail "the run failed without an OIDC token for the report"
+  has "$T/out" "::warning::keypin.dev didn't record the setup check's result."
+  lacks "$STUB_LOG" "setup-check"
 }
 
 test_check_setup_on_a_first_run_saves_nothing() {
@@ -525,8 +640,8 @@ test_a_symlink_in_the_default_branch_keypin_is_refused() {
 test_inputs_are_checked() {
   export RUNNER_TEMP="$T/runner" GITHUB_OUTPUT=/dev/null
   mkdir -p "$RUNNER_TEMP"
-  if CHECK_SETUP=yes KEYPIN_VERSION=latest STATE_BRANCH="bad..branch" OP_SERVICE_ACCOUNT_TOKEN="" \
-    "$ROOT/scripts/check-inputs.sh" > "$T/out" 2>&1; then
+  if CHECK_SETUP=yes GITHUB_EVENT_NAME=schedule KEYPIN_VERSION=latest STATE_BRANCH="bad..branch" \
+    OP_SERVICE_ACCOUNT_TOKEN="" "$ROOT/scripts/check-inputs.sh" > "$T/out" 2>&1; then
     fail "bad inputs passed"
   fi
   has "$T/out" "check-setup must be true or false"

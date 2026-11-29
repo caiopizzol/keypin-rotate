@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
-# Rejects inputs the later steps can't use.
+# Rejects inputs the later steps can't use. Outputs check=true when this run only checks the
+# setup: with check-setup, and on every push, so pushing the workflow never rotates.
 set -euo pipefail
+# shellcheck source=lib.sh
+. "$(dirname "$0")/lib.sh"
+
+check=false
+if [ "$CHECK_SETUP" = true ] || [ "$GITHUB_EVENT_NAME" = push ]; then check=true; fi
+output check "$check"
 
 failed=0
 fail() {
@@ -19,6 +26,6 @@ if ! git check-ref-format "refs/heads/$STATE_BRANCH"; then
   fail "state-branch must be a branch name, not '$STATE_BRANCH'"
 fi
 if [ -z "$OP_SERVICE_ACCOUNT_TOKEN" ]; then
-  fail "op-service-account-token is empty. Save the 1Password service account token as a secret in the job's environment."
+  fail "op-service-account-token is empty. Save the 1Password service account token as a repository secret, or as a secret in the job's environment."
 fi
 exit "$failed"
