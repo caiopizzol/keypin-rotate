@@ -32,6 +32,8 @@ on:
   schedule:
     - cron: "17 9 * * *"
   workflow_dispatch:
+    inputs:
+      check_setup: { description: Only check the setup, type: boolean, default: false }
   push:
     branches: [main] # your default branch
     paths: [.github/workflows/rotate-keys.yml]
@@ -40,19 +42,20 @@ jobs:
     runs-on: ubuntu-latest
     environment: rotation
     concurrency:
-      group: ${{ github.event_name == 'push' && 'rotate-keys-check' || 'rotate-keys' }}
+      group: ${{ (github.event_name == 'push' || inputs.check_setup) && 'rotate-keys-check' || 'rotate-keys' }}
       cancel-in-progress: false
     permissions: { contents: write, id-token: write }
     steps:
       - uses: caiopizzol/keypin-rotate@<full commit SHA> # v1.1.0
         with:
           op-service-account-token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          check-setup: ${{ inputs.check_setup || false }}
 ```
 
 Pin the action to a full commit SHA, not a tag: the action gets your 1Password token.
 
 Pushing the workflow runs the setup check, `keypin rotate --check`, and keypin.dev shows the result. A push never
-rotates and changes nothing. To check again, push a change to the workflow.
+rotates and changes nothing. To check again, run the workflow with check setup ticked.
 
 The environment keeps the token from workflows on other branches: it can read and write the vault, including each
 issuer's admin key. keypin.dev accepts no other environment. GitHub Free allows environments only on public
