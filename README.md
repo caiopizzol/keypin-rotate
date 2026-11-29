@@ -1,7 +1,7 @@
 # keypin-rotate
 
 A GitHub Action that runs [keypin](https://github.com/caiopizzol/keypin) scheduled rotation with
-[keypin.dev](https://keypin.dev). Each scheduled or manual run:
+[keypin.dev](https://keypin.dev). Each scheduled run, and each manual run without check setup:
 
 1. Gets a GitHub token from keypin.dev, for keypin to publish keys to GitHub.
 2. Restores `.keypin/rotation.json` and `status.json` from the `keypin/state` branch.
