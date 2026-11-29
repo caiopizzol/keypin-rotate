@@ -21,7 +21,7 @@ You need:
 - approvers for the repository on keypin.dev
 - a 1Password service account for the project's vault, as steps 1 and 3 of the
   [guide](https://github.com/caiopizzol/keypin/blob/main/docs/guides/scheduled-rotation.md#setup) say, with its token
-  saved as the repository secret `OP_SERVICE_ACCOUNT_TOKEN`
+  saved as the secret `OP_SERVICE_ACCOUNT_TOKEN` in an environment named `rotation`, limited to the default branch
 
 Add this workflow as `.github/workflows/rotate-keys.yml` on the default branch. keypin.dev answers only that file,
 run from the default branch.
@@ -38,6 +38,7 @@ on:
 jobs:
   rotate:
     runs-on: ubuntu-latest
+    environment: rotation
     concurrency:
       group: rotate-keys-${{ github.event_name == 'push' && 'check' || 'rotate' }}
       cancel-in-progress: false
@@ -53,8 +54,10 @@ Pin the action to a full commit SHA, not a tag: the action gets your 1Password t
 Pushing the workflow runs the setup check, `keypin rotate --check`, and keypin.dev shows the result. A push never
 rotates and changes nothing. To check again, push a change to the workflow.
 
-To keep the token in an environment instead, add `environment: rotation` to the job and save the secret there.
-keypin.dev accepts no other environment.
+The environment keeps the token from workflows on other branches: it can read and write the vault, including each
+issuer's admin key. keypin.dev accepts no other environment. GitHub Free allows environments only on public
+repositories; on a private one there, drop the `environment:` line and save the token as a repository secret, which
+any workflow on any branch can read.
 
 ## Inputs
 
