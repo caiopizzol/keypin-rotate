@@ -17,7 +17,11 @@ case "$*" in
     fi
     exit "${STUB_ROTATE_EXIT:-0}"
     ;;
-  "rotate --check") exit "${STUB_CHECK_EXIT:-0}" ;;
+  "rotate --check")
+    # keypin prints its messages to stderr.
+    if [ -n "${STUB_CHECK_OUTPUT:-}" ]; then echo "$STUB_CHECK_OUTPUT" >&2; fi
+    exit "${STUB_CHECK_EXIT:-0}"
+    ;;
   "rotate --approve-revoke "*)
     # Reads stdin, as a prompt would, to catch a loop that feeds keypin its own input.
     cat > /dev/null

@@ -4,8 +4,10 @@ set -euo pipefail
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
-if [ "$CHECK_SETUP" = true ]; then
-  keypin rotate --check
+# Anything but false only checks, so a missing value never rotates. report-setup.sh reads the
+# check's messages for what failed.
+if [ "$CHECK_SETUP" != false ]; then
+  keypin rotate --check 2>&1 | tee "$WORK/check.log"
   exit 0
 fi
 
