@@ -5,7 +5,8 @@ A GitHub Action that runs [keypin](https://github.com/caiopizzol/keypin) schedul
 
 1. Gets a GitHub token from keypin.dev, for keypin to publish keys to GitHub.
 2. Restores `.keypin/rotation.json` and `status.json` from the `keypin/state` branch.
-3. Revokes the old keys an approver approved on keypin.dev, if `.keypin/rotation.json` still names them.
+3. Revokes the old keys an approver approved on keypin.dev, if `.keypin/rotation.json` still names them. If a revoke
+   fails, the run does the steps below and then fails; the next run tries again.
 4. Rotates every due key with `keypin rotate --due --yes`.
 5. Saves the state to `keypin/state`, and keeps a copy as a 90-day artifact.
 6. Tells keypin.dev which old keys wait, so it emails the approvers.

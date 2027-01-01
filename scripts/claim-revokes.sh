@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Revokes the old keys approvers approved on keypin.dev, when .keypin/rotation.json still names
-# the same keys. Every failure here is a warning, so rotation still runs.
+# the same keys. This step never fails, so rotation still runs; rotate.sh fails the run after it
+# when an approved revoke failed here.
 set -uo pipefail
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
@@ -23,7 +24,8 @@ jq -c '.revokes[]' <<< "$claimed" | while read -r revoke; do
     echo "::warning::Skipped $key ($profile): $STATE_BRANCH no longer matches what was approved."
     continue
   fi
-  keypin rotate --approve-revoke "$key" --profile "$profile" < /dev/null ||
-    echo "::warning::Revoking the old $key ($profile) failed; the next run tries again."
+  keypin rotate --approve-revoke "$key" --profile "$profile" < /dev/null && continue
+  echo "::error::Couldn't revoke the old $key ($profile), which was approved. It may still work. keypin's reason is in this step's log; the next run tries again."
+  echo "$key ($profile)" >> "$FAILED_REVOKES"
 done
 exit 0
