@@ -19,6 +19,8 @@ revoke_failed() {
   grep -qxF -- "$1" "$FAILED_REVOKES" 2> /dev/null
 }
 
+# An approved revoke that another run attempt holds isn't in the claim, so an approval may already
+# exist for a key this run knows nothing about.
 say_blocked() {
   local name
   while read -r name; do
@@ -27,7 +29,7 @@ say_blocked() {
       echo "::error::$name is due, but can't rotate until its old key, already approved, is revoked."
       continue
     fi
-    echo "::error::$name is due, but can't rotate until someone approves revoking its old key. Approve it at $PROJECT; the next run then revokes the old key and rotates."
+    echo "::error::$name is due, but can't rotate until its old key is revoked. If nobody has approved that yet, approve it at $PROJECT; a later run then revokes the old key and rotates."
   done <<< "$1"
 }
 
@@ -51,6 +53,6 @@ waiting=$(jq -r '.issued[] | select(.old.id != null and (.old.revoked | not)) | 
   exit "$code"
 while read -r name; do
   if [ -z "$name" ] || revoke_failed "$name" || grep -qxF -- "$name" <<< "$blocked"; then continue; fi
-  echo "::notice::The old $name still works. Approvers get an email from keypin.dev, and can approve at $PROJECT; the next run then revokes it."
+  echo "::notice::The old $name still works. If nobody has approved revoking it yet, approvers get an email from keypin.dev, and can approve at $PROJECT; a later run then revokes it."
 done <<< "$waiting"
 exit "$code"
