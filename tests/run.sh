@@ -253,7 +253,7 @@ test_failed_rotation_still_saves_and_reports() {
 
 # What keypin 0.49.0 prints for a due key whose old key waits.
 BLOCKED="FAILED OPENAI_API_KEY (production) was due 2026-12-28, but keypin won't rotate it while its old key waits for approval."
-BLOCKED_ERROR="::error::OPENAI_API_KEY (production) is due, but can't rotate until someone approves revoking its old key. Approve it at https://keypin.dev/console/acme/web"
+BLOCKED_ERROR="::error::OPENAI_API_KEY (production) is due, but can't rotate until its old key is revoked. If nobody has approved that yet, approve it at https://keypin.dev/console/acme/web"
 
 test_a_due_key_that_waits_fails_with_where_to_approve() {
   waiting_rotation "$T/rotation.json"
@@ -368,8 +368,13 @@ test_a_failed_revoke_fails_the_run_after_rotation() {
   # Only the key nobody approved yet waits for an email.
   lacks "$T/out" "::notice::The old OPENAI_API_KEY"
   has "$T/out" "::notice::The old RESEND_API_KEY (preview) still works."
+  # A re-run within 30 minutes isn't told about the approval, so it can't say nobody approved.
+  local claim=$STUB_CLAIM
+  export STUB_CLAIM='{"revokes":[]}'
+  run_action || fail "the re-run failed"
+  has "$T/out" "::notice::The old OPENAI_API_KEY (production) still works. If nobody has approved revoking it yet,"
   # A run that gets the revoke again retries it, and passes once the revoke does.
-  export STUB_REVOKE_EXIT=0
+  export STUB_CLAIM=$claim STUB_REVOKE_EXIT=0
   : > "$STUB_LOG"
   run_action || fail "the run failed after the revoke passed"
   has "$STUB_LOG" "approve-revoke OPENAI_API_KEY"
@@ -382,7 +387,11 @@ test_a_failed_revoke_that_blocks_rotation_asks_for_no_approval() {
   export STUB_CLAIM='{"revokes":[{"key":"OPENAI_API_KEY","environment":"production","newId":"key-new","oldId":"key-old","issuedAt":"2026-11-01T09:17:00Z"}]}'
   if run_action; then fail "the run passed"; fi
   has "$T/out" "::error::OPENAI_API_KEY (production) is due, but can't rotate until its old key, already approved, is revoked."
-  lacks "$T/out" "until someone approves"
+  lacks "$T/out" "nobody has approved that yet"
+  # A re-run within 30 minutes isn't told about the approval, so it can't say nobody approved.
+  export STUB_CLAIM='{"revokes":[]}'
+  if run_action; then fail "the re-run passed"; fi
+  has "$T/out" "$BLOCKED_ERROR"
 }
 
 test_check_setup_skips_claim_and_report() {
