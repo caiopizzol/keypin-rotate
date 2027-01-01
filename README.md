@@ -68,7 +68,7 @@ any workflow on any branch can read.
 | -------------------------- | -------------- | -------------------------------------------------------------------- |
 | `op-service-account-token` |                | 1Password service account token. Required.                           |
 | `check-setup`              | `false`        | `true` runs `keypin rotate --check`, and changes nothing, as a push does. |
-| `keypin-version`           | `0.46.1`       | Exact keypin version to install.                                     |
+| `keypin-version`           | `0.49.0`       | Exact keypin version to install.                                     |
 | `state-branch`             | `keypin/state` | Branch that keeps `.keypin/`.                                        |
 
 ## Outputs

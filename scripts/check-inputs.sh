@@ -20,7 +20,7 @@ case "$CHECK_SETUP" in
   *) fail "check-setup must be true or false, not '$CHECK_SETUP'" ;;
 esac
 if ! [[ "$KEYPIN_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-  fail "keypin-version must be an exact version, such as 0.46.1, not '$KEYPIN_VERSION'"
+  fail "keypin-version must be an exact version, such as 0.49.0, not '$KEYPIN_VERSION'"
 fi
 if ! git check-ref-format "refs/heads/$STATE_BRANCH"; then
   fail "state-branch must be a branch name, not '$STATE_BRANCH'"

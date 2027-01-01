@@ -105,7 +105,7 @@ run_action() {
 
   git clone --quiet "$T/origin.git" "$T/workspace" 2> /dev/null # actions/checkout, which runs second
   if [ -n "${ON_CHECKOUT:-}" ]; then (cd "$T/workspace" && bash -c "$ON_CHECKOUT"); fi
-  step inputs check-inputs.sh CHECK_SETUP="$input" GITHUB_EVENT_NAME="$event" KEYPIN_VERSION=0.46.1 \
+  step inputs check-inputs.sh CHECK_SETUP="$input" GITHUB_EVENT_NAME="$event" KEYPIN_VERSION=0.49.0 \
     "$state" "$op" || ok=false
   check=$(output_of inputs check)
   $ok && { step token github-token.sh || ok=false; }
@@ -362,7 +362,7 @@ test_a_push_only_checks_the_setup() {
   has "$T/out" "Told keypin.dev the setup check passed."
 }
 
-# Each line: keypin's exit code, the reason and detail sent, and a line keypin 0.46.1 prints.
+# Each line: keypin's exit code, the reason and detail sent, and a line keypin 0.49.0 prints.
 test_a_failed_check_reports_its_reason() {
   local code reason detail line
   while IFS='|' read -r code reason detail line; do
