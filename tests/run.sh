@@ -33,7 +33,7 @@ setup() {
   export STUB_DIR="$T/stub" STUB_LOG="$T/stub/log"
   mkdir -p "$STUB_DIR"
   unset STUB_ROTATION STUB_STATUS STUB_CLAIM STUB_REPORT STUB_OIDC_FAIL_FROM STUB_ON_ROTATE \
-    STUB_ROTATE_EXIT STUB_REVOKE_EXIT STUB_TOKEN_RESPONSE ON_CHECKOUT \
+    STUB_ROTATE_EXIT STUB_ROTATE_OUTPUT STUB_REVOKE_EXIT STUB_TOKEN_RESPONSE ON_CHECKOUT \
     STUB_CHECK_EXIT STUB_STATUS_ONLY STUB_CHECK_OUTPUT STUB_SETUP_REPORT OP_TOKEN
 }
 
@@ -98,7 +98,7 @@ run_action() {
   rm -rf "$RUNNER_TEMP" "$T/workspace" "$T/oidc-count" "$STUB_DIR/oidc-count"
   mkdir -p "$RUNNER_TEMP"
   : > "$T/out"
-  export PATH="$ROOT/tests/stubs:$PATH" SAVE_RETRY_DELAY=0
+  export PATH="$ROOT/tests/stubs:$PATH" SAVE_RETRY_DELAY=0 GITHUB_REPOSITORY=acme/web
   export ACTIONS_ID_TOKEN_REQUEST_URL="https://oidc.test/token?run=1" ACTIONS_ID_TOKEN_REQUEST_TOKEN=request-token
   local token=${OP_TOKEN-op-stub}
   local op="OP_SERVICE_ACCOUNT_TOKEN=$token" state="STATE_BRANCH=$BRANCH"
@@ -185,7 +185,8 @@ test_first_run_creates_the_state_branch() {
   has "$STUB_LOG" "gh auth login gh=$T/runner/keypin-rotate/gh token=ok"
   has "$STUB_LOG" "curl oidc &audience=https://keypin.dev auth=request-token"
   has "$STUB_LOG" "curl keypin.dev rotation-report auth=oidc-jwt data={\"commit\":\"$commit\"}"
-  has "$T/out" "::notice::The old OPENAI_API_KEY still works."
+  has "$T/out" "::notice::The old OPENAI_API_KEY (production) still works."
+  has "$T/out" "can approve at https://keypin.dev/console/acme/web"
   lacks "$STUB_LOG" "setup-check"
 }
 
@@ -248,6 +249,44 @@ test_failed_rotation_still_saves_and_reports() {
   if run_action; then fail "the run passed"; fi
   [ -n "$(remote_state)" ] || fail "no $BRANCH on origin"
   has "$STUB_LOG" "rotation-report"
+}
+
+# What keypin 0.49.0 prints for a due key whose old key waits.
+BLOCKED="FAILED OPENAI_API_KEY (production) was due 2026-12-28, but keypin won't rotate it while its old key waits for approval."
+BLOCKED_ERROR="::error::OPENAI_API_KEY (production) is due, but can't rotate until someone approves revoking its old key. Approve it at https://keypin.dev/console/acme/web"
+
+test_a_due_key_that_waits_fails_with_where_to_approve() {
+  waiting_rotation "$T/rotation.json"
+  export STUB_ROTATION="$T/rotation.json" STUB_ROTATE_EXIT=3 STUB_ROTATE_OUTPUT=$BLOCKED
+  if run_action; then fail "the run passed"; fi
+  has "$T/out" "$BLOCKED"
+  has "$T/out" "$BLOCKED_ERROR"
+  lacks "$T/out" "::notice::The old OPENAI_API_KEY"
+  has "$T/out" "::notice::The old RESEND_API_KEY (preview) still works."
+  has "$STUB_LOG" "rotation-report"
+}
+
+test_rotation_exits_with_keypins_code() {
+  local code check expected
+  export RUNNER_TEMP="$T/runner" PATH="$ROOT/tests/stubs:$PATH" GITHUB_REPOSITORY=acme/web
+  mkdir -p "$RUNNER_TEMP/keypin-rotate"
+  for check in true false; do
+    for expected in 0 1 3; do
+      code=0
+      (cd "$T" && CHECK_SETUP=$check STUB_CHECK_EXIT=$expected STUB_ROTATE_EXIT=$expected "$ROOT/scripts/rotate.sh") > "$T/out" 2>&1 || code=$?
+      same "$code" "$expected"
+      lacks "$T/out" "::error::"
+    done
+  done
+}
+
+test_a_check_of_a_due_key_that_waits_says_where_to_approve() {
+  export STUB_CHECK_EXIT=3 STUB_CHECK_OUTPUT=$BLOCKED
+  if run_action true; then fail "the check passed"; fi
+  has "$T/out" "$BLOCKED_ERROR"
+  export STUB_CHECK_OUTPUT=${BLOCKED/was due 2026-12-28/is due today}
+  if run_action true; then fail "the check passed"; fi
+  has "$T/out" "$BLOCKED_ERROR"
 }
 
 test_oidc_failure_in_claim_warns_and_rotation_runs() {
