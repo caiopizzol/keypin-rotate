@@ -352,14 +352,37 @@ EOF
   lacks "$STUB_LOG" "approve-revoke"
 }
 
-test_a_failed_revoke_warns() {
+test_a_failed_revoke_fails_the_run_after_rotation() {
   waiting_rotation "$T/rotation.json"
   seed_state "$T/rotation.json"
-  export STUB_ROTATION="$T/rotation.json" STUB_REVOKE_EXIT=1
+  export STUB_ROTATION="$T/rotation.json" STUB_REVOKE_EXIT=1 STUB_STATUS='{"rotated":{"saved":true}}'
   export STUB_CLAIM='{"revokes":[{"key":"OPENAI_API_KEY","environment":"production","newId":"key-new","oldId":"key-old","issuedAt":"2026-11-01T09:17:00Z"}]}'
-  run_action || fail "the run failed"
-  has "$T/out" "::warning::Revoking the old OPENAI_API_KEY (production) failed"
+  if run_action; then fail "the run passed"; fi
+  has "$T/out" "::error::Couldn't revoke the old OPENAI_API_KEY (production), which was approved."
+  has "$T/out" "A run at least 30 minutes from now tries again"
+  has "$T/out" "these approved revokes failed: OPENAI_API_KEY (production)."
+  # The others still rotate, and the state is saved and reported.
   has "$STUB_LOG" "keypin rotate --due --yes"
+  same "$(git -C "$T/origin.git" show "$(remote_state):.keypin/status.json")" "$STUB_STATUS"
+  has "$STUB_LOG" "rotation-report"
+  # Only the key nobody approved yet waits for an email.
+  lacks "$T/out" "::notice::The old OPENAI_API_KEY"
+  has "$T/out" "::notice::The old RESEND_API_KEY (preview) still works."
+  # A run that gets the revoke again retries it, and passes once the revoke does.
+  export STUB_REVOKE_EXIT=0
+  : > "$STUB_LOG"
+  run_action || fail "the run failed after the revoke passed"
+  has "$STUB_LOG" "approve-revoke OPENAI_API_KEY"
+}
+
+test_a_failed_revoke_that_blocks_rotation_asks_for_no_approval() {
+  waiting_rotation "$T/rotation.json"
+  seed_state "$T/rotation.json"
+  export STUB_ROTATION="$T/rotation.json" STUB_REVOKE_EXIT=1 STUB_ROTATE_EXIT=3 STUB_ROTATE_OUTPUT=$BLOCKED
+  export STUB_CLAIM='{"revokes":[{"key":"OPENAI_API_KEY","environment":"production","newId":"key-new","oldId":"key-old","issuedAt":"2026-11-01T09:17:00Z"}]}'
+  if run_action; then fail "the run passed"; fi
+  has "$T/out" "::error::OPENAI_API_KEY (production) is due, but can't rotate until its old key, already approved, is revoked."
+  lacks "$T/out" "until someone approves"
 }
 
 test_check_setup_skips_claim_and_report() {

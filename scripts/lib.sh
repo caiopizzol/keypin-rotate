@@ -5,6 +5,9 @@ KEYPIN_DEV=https://keypin.dev
 WORK="$RUNNER_TEMP/keypin-rotate"
 # shellcheck disable=SC2034 # used by the scripts that source this file
 STAGED="$WORK/state"
+# "KEY (environment)" for each approved revoke that failed, one per line.
+# shellcheck disable=SC2034
+FAILED_REVOKES="$WORK/failed-revokes"
 export GH_CONFIG_DIR="$WORK/gh"
 
 # Prints a GitHub OIDC token for keypin.dev. Needs `id-token: write`.
