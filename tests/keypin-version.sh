@@ -18,7 +18,7 @@ export KEYPIN_VERSION
 
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
-export HOME="$T/home" RUNNER_TEMP="$T/runner" KEYPIN_1PASSWORD=service-account OP_SERVICE_ACCOUNT_TOKEN=malformed
+export HOME="$T/home" RUNNER_TEMP="$T/runner" GITHUB_REPOSITORY=acme/web KEYPIN_1PASSWORD=service-account OP_SERVICE_ACCOUNT_TOKEN=malformed
 mkdir -p "$HOME" "$RUNNER_TEMP/keypin-rotate" "$T/project/.keypin"
 cd "$T/project"
 cat > secretspec.toml << 'EOF_TOML'

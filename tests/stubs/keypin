@@ -15,6 +15,7 @@ case "$*" in
       status='{"rotated":{}}'
       echo "${STUB_STATUS-$status}" > .keypin/status.json
     fi
+    if [ -n "${STUB_ROTATE_OUTPUT:-}" ]; then echo "$STUB_ROTATE_OUTPUT" >&2; fi
     exit "${STUB_ROTATE_EXIT:-0}"
     ;;
   "rotate --check")
