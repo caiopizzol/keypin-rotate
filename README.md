@@ -34,7 +34,8 @@ A scheduled run writes a key only to destinations you published it to before, an
 1. Publish each key the action will rotate: `keypin publish <VARIABLE>`.
 2. Run `keypin rotate --due`, which writes the publishes to `.keypin/`. It also rotates any key already due, and asks
    before each one.
-3. Commit `.keypin/` and push it to the default branch. The first run copies it to the state branch.
+3. Commit `.keypin/` and push it to the default branch. The first run that rotates, scheduled or started by hand with
+   check setup unticked, copies it to the state branch.
 
 If the state branch already exists, [add them there](#add-a-publish-to-the-state-branch) instead.
 
@@ -117,9 +118,10 @@ While no run is in progress, start from the branch's latest state, so the entrie
 holds `secretspec.toml`, at the repository's root:
 
 ```sh
-git fetch origin keypin/state
-git worktree add --detach ../keypin-state FETCH_HEAD
-mkdir -p .keypin && cp ../keypin-state/.keypin/*.json .keypin/
+git fetch origin keypin/state &&
+  git worktree add --detach ../keypin-state FETCH_HEAD &&
+  mkdir -p .keypin && rm -f .keypin/rotation.json .keypin/status.json &&
+  cp ../keypin-state/.keypin/*.json .keypin/
 ```
 
 Publish the key, then record it. `keypin rotate --due` also rotates any key already due, and asks before each one:
@@ -135,9 +137,10 @@ When it has written `.keypin/rotation.json`, save the state:
 cp .keypin/rotation.json .keypin/status.json ../keypin-state/.keypin/
 git -C ../keypin-state add .keypin
 git -C ../keypin-state commit -m "chore: record key rotation"
-git -C ../keypin-state push origin HEAD:refs/heads/keypin/state
-git worktree remove ../keypin-state
+git -C ../keypin-state push origin HEAD:refs/heads/keypin/state &&
+  git worktree remove ../keypin-state
 ```
 
 If the push is rejected, a run saved newer state in the meantime: remove the worktree with `--force` and start again.
-Don't force the push. Then run the workflow with check setup ticked.
+keypin also keeps what it published and rotated on your laptop, and `keypin rotate --due` records it again, unless the
+run rotated the same key later. Don't force the push. When the push succeeds, run the workflow with check setup ticked.
