@@ -107,15 +107,31 @@ artifact.
 ### Add a publish to the state branch
 
 When you add a key or a destination after the state branch exists, or a run says to publish a key from your laptop and
-commit `.keypin/`, add the publish to the state branch. Start from its latest state, so the entries it has are kept,
-and do this while no run is in progress. From the folder that holds `secretspec.toml`, at the repository's root:
+commit `.keypin/`, add the publish to the state branch. If that branch doesn't exist yet,
+[record the first publishes](#record-the-first-publishes) instead.
+
+Push the `secretspec.toml` change to the default branch first, and work from an up-to-date checkout of it: keypin drops
+what the state records about any key that `secretspec.toml` doesn't list, including an old key waiting for revoke.
+
+While no run is in progress, start from the branch's latest state, so the entries it has are kept. From the folder that
+holds `secretspec.toml`, at the repository's root:
 
 ```sh
 git fetch origin keypin/state
 git worktree add --detach ../keypin-state FETCH_HEAD
 mkdir -p .keypin && cp ../keypin-state/.keypin/*.json .keypin/
+```
+
+Publish the key, then record it. `keypin rotate --due` also rotates any key already due, and asks before each one:
+
+```sh
 keypin publish <VARIABLE>
-keypin rotate --due # also rotates any key already due, and asks before each one
+keypin rotate --due
+```
+
+When it has written `.keypin/rotation.json`, save the state:
+
+```sh
 cp .keypin/rotation.json .keypin/status.json ../keypin-state/.keypin/
 git -C ../keypin-state add .keypin
 git -C ../keypin-state commit -m "chore: record key rotation"
