@@ -25,6 +25,21 @@ You need:
   [guide](https://github.com/caiopizzol/keypin/blob/main/docs/guides/scheduled-rotation.md#setup) say, with its token
   saved as the secret `OP_SERVICE_ACCOUNT_TOKEN` in an environment named `rotation`, limited to the default branch
 
+### Record the first publishes
+
+A scheduled run writes a key only to destinations you published it to before, and it knows only the publishes that
+`.keypin/rotation.json` records. Record them before you add the workflow, on your laptop, from the folder that holds
+`secretspec.toml`:
+
+1. Publish each key the action will rotate: `keypin publish <VARIABLE>`.
+2. Run `keypin rotate --due`, which writes the publishes to `.keypin/`. It also rotates any key already due, and asks
+   before each one.
+3. Commit `.keypin/` and push it to the default branch. The first run copies it to the state branch.
+
+If the state branch already exists, [add them there](#add-a-publish-to-the-state-branch) instead.
+
+### Add the workflow
+
 Add this workflow as `.github/workflows/rotate-keys.yml` on the default branch. keypin.dev answers only that file,
 run from the default branch.
 
@@ -83,10 +98,46 @@ any workflow on any branch can read.
 
 If the state branch doesn't exist, the first run creates it, from `.keypin/` on the default branch if it's there.
 If the repository reported to keypin.dev before, a run without the branch fails before it rotates. Once
-the state branch exists, the run ignores `.keypin/` on the default branch. A
-runner has no receipts of earlier publishes, so publish the first keys from your laptop, as step 8 of the
-[guide](https://github.com/caiopizzol/keypin/blob/main/docs/guides/scheduled-rotation.md#setup) says.
+the state branch exists, the run ignores `.keypin/` on the default branch.
 
 The run pushes only if the state branch is still at the commit it restored. If something else pushed to it in the
 meantime, the run fails and leaves the branch as it is. The run's state is then in the `keypin-state-<run id>-<attempt>`
 artifact.
+
+### Add a publish to the state branch
+
+When you add a key or a destination after the state branch exists, or a run says to publish a key from your laptop and
+commit `.keypin/`, add the publish to the state branch. If that branch doesn't exist yet,
+[record the first publishes](#record-the-first-publishes) instead.
+
+Push the `secretspec.toml` change to the default branch first, and work from an up-to-date checkout of it: keypin drops
+what the state records about any key that `secretspec.toml` doesn't list, including an old key waiting for revoke.
+
+While no run is in progress, start from the branch's latest state, so the entries it has are kept. From the folder that
+holds `secretspec.toml`, at the repository's root:
+
+```sh
+git fetch origin keypin/state
+git worktree add --detach ../keypin-state FETCH_HEAD
+mkdir -p .keypin && cp ../keypin-state/.keypin/*.json .keypin/
+```
+
+Publish the key, then record it. `keypin rotate --due` also rotates any key already due, and asks before each one:
+
+```sh
+keypin publish <VARIABLE>
+keypin rotate --due
+```
+
+When it has written `.keypin/rotation.json`, save the state:
+
+```sh
+cp .keypin/rotation.json .keypin/status.json ../keypin-state/.keypin/
+git -C ../keypin-state add .keypin
+git -C ../keypin-state commit -m "chore: record key rotation"
+git -C ../keypin-state push origin HEAD:refs/heads/keypin/state
+git worktree remove ../keypin-state
+```
+
+If the push is rejected, a run saved newer state in the meantime: remove the worktree with `--force` and start again.
+Don't force the push. Then run the workflow with check setup ticked.
